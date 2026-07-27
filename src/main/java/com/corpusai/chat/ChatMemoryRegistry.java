@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class ChatMemoryRegistry {
 
-    private static final int MAX_MESSAGES = 20;
+    // 20 turns of history plus the system prompt, which occupies a slot in the same window.
+    // Budgeted as 21 so restoring the prompt did not silently cost a turn of conversation.
+    private static final int MAX_MESSAGES = 21;
 
     private final Cache<UUID, ChatMemory> sessions = Caffeine.newBuilder()
             .expireAfterAccess(1, TimeUnit.HOURS)

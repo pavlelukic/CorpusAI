@@ -15,15 +15,18 @@ import java.util.List;
 public class SubjectService {
 
     private static final String DEFAULT_TEMPLATE_PATH = "prompts/default-tutor-template.txt";
+    private static final String INVARIANT_RULES_PATH = "prompts/invariant-rules.txt";
 
     private final SubjectRepository subjectRepository;
     private final StorageProperties storageProperties;
     private final String defaultPromptTemplate;
+    private final String invariantRules;
 
     public SubjectService(SubjectRepository subjectRepository, StorageProperties storageProperties) {
         this.subjectRepository = subjectRepository;
         this.storageProperties = storageProperties;
-        this.defaultPromptTemplate = loadDefaultTemplate();
+        this.defaultPromptTemplate = loadTemplate(DEFAULT_TEMPLATE_PATH);
+        this.invariantRules = loadTemplate(INVARIANT_RULES_PATH);
     }
 
     public List<Subject> listActive() {
@@ -71,7 +74,15 @@ public class SubjectService {
         }
     }
 
+    // The subject-scoped half of the system prompt: an overridable persona followed by the retrieval
+    // rules. Only the persona is editable from the admin console - the rules are appended afterwards,
+    // so a custom prompt can change the tutor's voice but cannot drop the grounding guarantee.
+    // ChatService appends the session-scoped language line on top of what this returns.
     public String systemPromptFor(Subject subject) {
+        return persona(subject) + "\n\n" + invariantRules;
+    }
+
+    private String persona(Subject subject) {
         String overridePrompt = subject.getSystemPrompt();
         if(overridePrompt != null && !overridePrompt.isBlank()) {
             return overridePrompt;
@@ -79,12 +90,11 @@ public class SubjectService {
         return defaultPromptTemplate.replace("{{subjectName}}", subject.getDisplayName());
     }
 
-    public String loadDefaultTemplate() {
+    private String loadTemplate(String path) {
         try{
-            return new ClassPathResource(DEFAULT_TEMPLATE_PATH).getContentAsString(StandardCharsets.UTF_8);
+            return new ClassPathResource(path).getContentAsString(StandardCharsets.UTF_8).trim();
         } catch (IOException ex) {
-            throw new IllegalStateException("Could not load default prompt template: " +
-                    DEFAULT_TEMPLATE_PATH, ex);
+            throw new IllegalStateException("Could not load prompt template: " + path, ex);
         }
     }
 }

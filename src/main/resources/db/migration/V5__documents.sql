@@ -12,8 +12,15 @@ CREATE TABLE documents (
     UNIQUE (subject_id, file_name)
 );
 
-INSERT INTO documents (subject_id, file_name, storage_path, content_hash, status, uploaded_at)
-SELECT subject_id, source_file, subject_id || '/' || source_file, content_hash, 'READY', ingested_at
-FROM ingestion_log;
+-- Carry over the pre-Flyway ingestion records, where they exist. A fresh database has no
+-- ingestion_log to migrate from, so it starts with an empty documents table.
+DO $$
+BEGIN
+    IF to_regclass('public.ingestion_log') IS NOT NULL THEN
+        INSERT INTO documents (subject_id, file_name, storage_path, content_hash, status, uploaded_at)
+        SELECT subject_id, source_file, subject_id || '/' || source_file, content_hash, 'READY', ingested_at
+        FROM ingestion_log;
 
-DROP TABLE ingestion_log;
+        DROP TABLE ingestion_log;
+    END IF;
+END $$;
