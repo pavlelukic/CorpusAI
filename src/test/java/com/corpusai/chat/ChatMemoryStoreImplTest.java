@@ -9,6 +9,8 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.memory.ChatMemory;
+import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +29,9 @@ class ChatMemoryStoreImplTest {
 
     @Autowired
     private ChatSessionRepository chatSessionRepository;
+
+    @Autowired
+    private ChatMessageRepository chatMessageRepository;
 
     @Autowired
     private UserRepository userRepository;
@@ -64,12 +69,85 @@ class ChatMemoryStoreImplTest {
     }
 
     @Test
-    void updateMessagesIgnoresSystemMessages() {
+    void systemMessagesAreHeldForRecallButKeptOutOfTheTranscript() {
         ChatSession session = createSession();
+        SystemMessage systemPrompt = SystemMessage.from("You are a tutor.");
 
-        chatMemoryStore.updateMessages(session.getId(), List.of(SystemMessage.from("You are a tutor.")));
+        chatMemoryStore.updateMessages(session.getId(), List.of(systemPrompt));
 
-        assertThat(chatMemoryStore.getMessages(session.getId())).isEmpty();
+        // Recalled, so it reaches the model on the next request...
+        assertThat(chatMemoryStore.getMessages(session.getId())).containsExactly(systemPrompt);
+        // ...but never written to chat_messages, which stays a USER/ASSISTANT record.
+        assertThat(chatMessageRepository.findAllBySessionIdOrderByCreatedAtAsc(session.getId())).isEmpty();
+    }
+
+    @Test
+    void systemPromptLeadsTheRecalledWindow() {
+        ChatSession session = createSession();
+        SystemMessage systemPrompt = SystemMessage.from("You are a tutor.");
+
+        chatMemoryStore.updateMessages(session.getId(), List.of(systemPrompt));
+        chatMemoryStore.updateMessages(session.getId(), List.of(UserMessage.from("What is a design pattern?")));
+
+        // MessageWindowChatMemory's eviction only skips index 0 when a SystemMessage sits there,
+        // so the prompt has to come back first or it is the first thing dropped from a full window.
+        assertThat(chatMemoryStore.getMessages(session.getId()))
+                .element(0)
+                .isEqualTo(systemPrompt);
+    }
+
+    // The regression test for the bug this store shipped with: it dropped SystemMessages on write
+    // and never returned them, and since AiServices builds the whole request out of
+    // chatMemory.messages(), every chat call went to the model with no system prompt at all - no
+    // language lock, no "answer only from context". Asserting on the store alone cannot catch that;
+    // the invariant only shows up once MessageWindowChatMemory is composed over it, as in production.
+    @Test
+    void systemPromptSurvivesTheRoundTripThroughChatMemory() {
+        ChatSession session = createSession();
+        ChatMemory memory = memoryOver(session);
+        SystemMessage systemPrompt = SystemMessage.from("Always respond in Serbian. Answer only from the context.");
+
+        // The order DefaultAiServices uses on every request.
+        memory.add(systemPrompt);
+        memory.add(UserMessage.from("Ko je bio Napoleon?"));
+
+        assertThat(memory.messages()).first().isEqualTo(systemPrompt);
+    }
+
+    @Test
+    void systemPromptIsNotDuplicatedAcrossTurns() {
+        ChatSession session = createSession();
+        ChatMemory memory = memoryOver(session);
+        SystemMessage systemPrompt = SystemMessage.from("You are a tutor.");
+
+        memory.add(systemPrompt);
+        memory.add(UserMessage.from("First question?"));
+        memory.add(AiMessage.from("First answer."));
+        memory.add(systemPrompt);
+        memory.add(UserMessage.from("Second question?"));
+
+        assertThat(memory.messages()).filteredOn(SystemMessage.class::isInstance).hasSize(1);
+    }
+
+    @Test
+    void editedSystemPromptReplacesThePreviousOne() {
+        ChatSession session = createSession();
+        ChatMemory memory = memoryOver(session);
+        SystemMessage edited = SystemMessage.from("Always respond in English.");
+
+        memory.add(SystemMessage.from("Always respond in Serbian."));
+        memory.add(UserMessage.from("A question?"));
+        memory.add(edited);
+
+        assertThat(memory.messages()).filteredOn(SystemMessage.class::isInstance).containsExactly(edited);
+    }
+
+    private ChatMemory memoryOver(ChatSession session) {
+        return MessageWindowChatMemory.builder()
+                .id(session.getId())
+                .maxMessages(21)
+                .chatMemoryStore(chatMemoryStore)
+                .build();
     }
 
     @Test

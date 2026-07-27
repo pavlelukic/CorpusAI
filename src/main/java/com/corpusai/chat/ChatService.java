@@ -142,13 +142,16 @@ public class ChatService {
         return trimmed.length() <= TITLE_MAX_LENGTH ? trimmed : trimmed.substring(0, TITLE_MAX_LENGTH);
     }
 
+    // Persona and retrieval rules come from the subject; the language lock is session-scoped, since
+    // lang is fixed when the session is created. Appended last and never overridable, for the same
+    // reason as the retrieval rules: both are guarantees the product makes, not editorial choices.
     private String buildSystemPrompt(Subject subject, String lang) {
         String base = subjectService.systemPromptFor(subject);
         String langInstruction = "sr".equals(lang)
-                ? "\nAlways respond in Serbian (Latin script, not Cyrillic), regardless of the language the User writes in."
-                : "\nAlways respond in English, regardless of the language the User writes in.";
+                ? "Always respond in Serbian (Latin script, not Cyrillic), regardless of the language the User writes in."
+                : "Always respond in English, regardless of the language the User writes in.";
 
-        return base + langInstruction;
+        return base + "\n\n" + langInstruction;
     }
 
 }
