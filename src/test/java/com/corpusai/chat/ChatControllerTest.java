@@ -6,6 +6,8 @@ import com.corpusai.auth.UserRepository;
 import com.corpusai.auth.UserSubjectAccess;
 import com.corpusai.auth.UserSubjectAccessRepository;
 import com.corpusai.auth.UserSubjectId;
+import com.corpusai.document.Document;
+import com.corpusai.document.DocumentRepository;
 import com.corpusai.ingestion.StorageProperties;
 import com.corpusai.metrics.LlmFeature;
 import com.corpusai.metrics.LlmUsage;
@@ -75,6 +77,9 @@ class ChatControllerTest {
     @Autowired
     private LlmUsageRepository llmUsageRepository;
 
+    @Autowired
+    private DocumentRepository documentRepository;
+
     private final List<String> createdSubjectIds = new ArrayList<>();
 
     @AfterEach
@@ -93,6 +98,7 @@ class ChatControllerTest {
     @Test
     void createSessionSucceedsForUserWithAccess() throws Exception {
         Subject subject = createTestSubject();
+        giveSubjectMaterial(subject.getId());
         User user = registerUser();
         grantAccess(user, subject.getId());
         String token = login(user.getEmail(), "password123");
@@ -109,6 +115,26 @@ class ChatControllerTest {
                 .andExpect(jsonPath("$.subjectId").value(subject.getId()))
                 .andExpect(jsonPath("$.lang").value("sr"))
                 .andExpect(jsonPath("$.provider").value("OPENAI"));
+    }
+
+    @Test
+    void createSessionFailsWhenSubjectHasNoMaterial() throws Exception {
+        Subject subject = createTestSubject();
+        User user = registerUser();
+        grantAccess(user, subject.getId());
+        String token = login(user.getEmail(), "password123");
+
+        mockMvc.perform(post("/api/chats")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", "Bearer " + token)
+                        .content("""
+                                {"subjectId":"%s","lang":"sr","provider":"OPENAI"}
+                                """.formatted(subject.getId())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("CONFLICT"));
+
+        assertThat(chatSessionRepository.findAllByUserIdAndSubjectIdOrderByUpdatedAtDesc(
+                user.getId(), subject.getId())).isEmpty();
     }
 
     @Test
@@ -440,6 +466,13 @@ class ChatControllerTest {
         Subject subject = subjectService.create("MockMvc Chat Subject " + UUID.randomUUID(), "SR Name", null);
         createdSubjectIds.add(subject.getId());
         return subject;
+    }
+
+    /** A session can only be opened on a subject with something ingested to answer from. */
+    private void giveSubjectMaterial(String subjectId) {
+        Document document = new Document(subjectId, "material.txt", subjectId + "/material.txt", null);
+        document.markReady("hash");
+        documentRepository.save(document);
     }
 
     private User registerUser() {
