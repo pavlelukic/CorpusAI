@@ -55,6 +55,14 @@ public class AdminSubjectController {
         accessRepository.deleteAllByIdSubjectId(subjectId);
     }
 
+    // Access is not restored with it - archiving deletes the grant rows outright, so there is no
+    // record of who had it. They have to be granted again.
+    @PostMapping("/{subjectId}/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable String subjectId) {
+        subjectService.restore(subjectId);
+    }
+
     private AdminSubjectResponse toResponse(Subject subject) {
         return new AdminSubjectResponse(subject.getId(), subject.getDisplayName(), subject.getDisplayNameSr(),
                 subject.getSystemPrompt(), subject.isArchived(), subject.getCreatedAt());

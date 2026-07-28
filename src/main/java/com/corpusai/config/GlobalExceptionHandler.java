@@ -11,6 +11,7 @@ import com.corpusai.quiz.QuizAlreadyCompletedException;
 import com.corpusai.quiz.QuizNotFoundException;
 import com.corpusai.rag.SubjectHasNoContentException;
 import com.corpusai.subject.DuplicateSubjectNameException;
+import com.corpusai.subject.SubjectArchivedException;
 import com.corpusai.subject.SubjectNotFoundException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -49,6 +50,14 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public ErrorResponse handleDuplicateSubjectName(DuplicateSubjectNameException ex) {
         return new ErrorResponse("CONFLICT", ex.getMessage());
+    }
+
+    // Its own code rather than a plain CONFLICT: the client can point the admin at the archived
+    // subject instead of reporting a name clash with something they cannot see.
+    @ExceptionHandler(SubjectArchivedException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleSubjectArchived(SubjectArchivedException ex) {
+        return new ErrorResponse("SUBJECT_ARCHIVED", ex.getMessage());
     }
 
     @ExceptionHandler(DocumentNotFoundException.class)

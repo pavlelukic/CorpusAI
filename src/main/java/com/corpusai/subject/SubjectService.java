@@ -44,7 +44,13 @@ public class SubjectService {
 
     public Subject create(String displayName, String displayNameSr, String systemPrompt) {
         String slug = SlugGenerator.slugify(displayName);
-        if (subjectRepository.existsById(slug)) {
+        // An archived subject still owns its slug, so the name is taken either way. The two cases
+        // are told apart because only one of them has a way out: restore the subject.
+        Subject existing = subjectRepository.findById(slug).orElse(null);
+        if (existing != null) {
+            if (existing.isArchived()) {
+                throw new SubjectArchivedException(slug, existing.getDisplayName());
+            }
             throw new DuplicateSubjectNameException(displayName);
         }
 
@@ -64,6 +70,15 @@ public class SubjectService {
         Subject subject = findById(subjectId);
         subject.archive();
         subjectRepository.save(subject);
+    }
+
+    public void restore(String subjectId) {
+        Subject subject = findById(subjectId);
+        subject.restore();
+        subjectRepository.save(subject);
+        // Archiving leaves the folder alone, but it may have been cleared off disk in the meantime
+        // and uploads would fail without it.
+        createStorageDirectory(subjectId);
     }
 
     private void createStorageDirectory(String subjectId) {

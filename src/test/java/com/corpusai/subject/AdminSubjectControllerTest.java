@@ -196,6 +196,16 @@ class AdminSubjectControllerTest {
     }
 
     @Test
+    void nonAdminCannotRestoreSubject() throws Exception {
+        String userToken = registerAndLogin(uniqueEmail());
+
+        mockMvc.perform(post("/api/admin/subjects/{id}/restore", "softverski-proces")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("FORBIDDEN"));
+    }
+
+    @Test
     void updateUnknownSubjectReturnsNotFound() throws Exception {
         String adminToken = createAdminAndLogin();
 
@@ -215,6 +225,17 @@ class AdminSubjectControllerTest {
         String adminToken = createAdminAndLogin();
 
         mockMvc.perform(delete("/api/admin/subjects/{id}", "no-such-subject")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Unknown subject: no-such-subject"));
+    }
+
+    @Test
+    void restoreUnknownSubjectReturnsNotFound() throws Exception {
+        String adminToken = createAdminAndLogin();
+
+        mockMvc.perform(post("/api/admin/subjects/{id}/restore", "no-such-subject")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").value("NOT_FOUND"))
@@ -267,6 +288,89 @@ class AdminSubjectControllerTest {
         mockMvc.perform(get("/api/subjects").header("Authorization", "Bearer " + userToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", empty()));
+    }
+
+    @Test
+    void adminCanRestoreArchivedSubjectButAccessStaysRevoked() throws Exception {
+        String adminToken = createAdminAndLogin();
+        String subjectId = createSubject(adminToken, "MockMvc Subject " + UUID.randomUUID());
+
+        String userEmail = uniqueEmail();
+        String userId = registerAndGetId(userEmail);
+        String userToken = login(userEmail);
+
+        mockMvc.perform(post("/api/admin/users/{userId}/subjects/{subjectId}", userId, subjectId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(delete("/api/admin/subjects/{id}", subjectId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/admin/subjects/{id}/restore", subjectId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        String adminList = mockMvc.perform(get("/api/admin/subjects")
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode restored = null;
+        for (JsonNode node : objectMapper.readTree(adminList)) {
+            if (subjectId.equals(node.get("id").asText())) {
+                restored = node;
+            }
+        }
+        assertThat(restored).as("restored subject should be in the admin list").isNotNull();
+        assertThat(restored.get("archived").asBoolean()).isFalse();
+
+        // Archiving deleted the grant rows, so restoring the subject cannot bring the student back
+        // with it. The console tells the admin as much before they confirm.
+        mockMvc.perform(get("/api/subjects").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", empty()));
+
+        mockMvc.perform(post("/api/admin/users/{userId}/subjects/{subjectId}", userId, subjectId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/api/subjects").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(subjectId));
+    }
+
+    @Test
+    void createWithArchivedSubjectNameReturnsArchivedCode() throws Exception {
+        String adminToken = createAdminAndLogin();
+        String displayName = "MockMvc Subject " + UUID.randomUUID();
+        String subjectId = createSubject(adminToken, displayName);
+
+        mockMvc.perform(delete("/api/admin/subjects/{id}", subjectId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/admin/subjects")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"%s","displayNameSr":"SR Name"}
+                                """.formatted(displayName)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("SUBJECT_ARCHIVED"));
+    }
+
+    private String createSubject(String adminToken, String displayName) throws Exception {
+        String body = mockMvc.perform(post("/api/admin/subjects")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"displayName":"%s","displayNameSr":"SR Name"}
+                                """.formatted(displayName)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String subjectId = objectMapper.readTree(body).get("id").asText();
+        createdSubjectIds.add(subjectId);
+        return subjectId;
     }
 
     private String uniqueEmail() {
