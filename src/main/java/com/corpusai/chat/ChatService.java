@@ -2,11 +2,14 @@ package com.corpusai.chat;
 
 import com.corpusai.auth.AuthenticatedUser;
 import com.corpusai.auth.SubjectAccessService;
+import com.corpusai.document.DocumentRepository;
+import com.corpusai.document.DocumentStatus;
 import com.corpusai.metrics.LlmUsage;
 import com.corpusai.metrics.LlmUsageRepository;
 import com.corpusai.model.ModelFactory;
 import com.corpusai.model.ModelProvider;
 import com.corpusai.rag.RetrievalAugmentorFactory;
+import com.corpusai.rag.SubjectHasNoContentException;
 import com.corpusai.subject.Subject;
 import com.corpusai.subject.SubjectService;
 import dev.langchain4j.service.AiServices;
@@ -34,6 +37,7 @@ public class ChatService {
     private final ChatSessionRepository chatSessionRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final LlmUsageRepository llmUsageRepository;
+    private final DocumentRepository documentRepository;
 
     public ChatService(ModelFactory modelFactory,
                        RetrievalAugmentorFactory retrievalAugmentorFactory,
@@ -42,7 +46,8 @@ public class ChatService {
                        SubjectAccessService subjectAccessService,
                        ChatSessionRepository chatSessionRepository,
                        ChatMessageRepository chatMessageRepository,
-                       LlmUsageRepository llmUsageRepository) {
+                       LlmUsageRepository llmUsageRepository,
+                       DocumentRepository documentRepository) {
         this.modelFactory = modelFactory;
         this.retrievalAugmentorFactory = retrievalAugmentorFactory;
         this.chatMemoryRegistry = chatMemoryRegistry;
@@ -51,11 +56,17 @@ public class ChatService {
         this.chatSessionRepository = chatSessionRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.llmUsageRepository = llmUsageRepository;
+        this.documentRepository = documentRepository;
     }
 
     public ChatSession createSession(AuthenticatedUser principal, String subjectId, String lang, ModelProvider provider) {
         subjectService.findById(subjectId);
         subjectAccessService.checkAccess(principal, subjectId);
+
+        // Refuse the session rather than minting one 
+        if (!documentRepository.existsBySubjectIdAndStatus(subjectId, DocumentStatus.READY)) {
+            throw new SubjectHasNoContentException(subjectId);
+        }
 
         ChatSession session = new ChatSession(principal.id(), subjectId, lang, provider);
         return chatSessionRepository.save(session);

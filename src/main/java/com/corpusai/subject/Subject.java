@@ -51,6 +51,10 @@ public class Subject {
         this.archived = true;
     }
 
+    public void restore() {
+        this.archived = false;
+    }
+
     public String getId() {
         return id;
     }
